@@ -602,7 +602,8 @@ export function modelsRoutes(ctx: RouterContext) {
           throw new ORPCError("NOT_FOUND", { message: "Connection not found" });
         return { ok: true as const };
       }),
-      refreshCatalog: authed.models.refreshCatalog.handler(async ({ input }) => {
+      refreshCatalog: authed.models.refreshCatalog.handler(async ({ context, input }) => {
+        codexCatalog.invalidate?.(context.actor.userId);
         (deps.providerCatalog ?? providerCatalogCache).invalidate(
           canonicalPiProviderId(input.provider),
         );

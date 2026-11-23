@@ -129,7 +129,7 @@ describe("fetchCodexCatalog", () => {
     expect(result.status).toBe("ok");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0]!;
-    expect(String(url)).toBe(`${CODEX_MODELS_ENDPOINT}?client_version=0.159.3`);
+    expect(String(url)).toBe(`${CODEX_MODELS_ENDPOINT}?client_version=999.0.0`);
     const headers = new Headers(init?.headers);
     expect(headers.get("authorization")).toBe(`Bearer ${ACCESS_TOKEN}`);
     expect(headers.get("chatgpt-account-id")).toBe(ACCOUNT_ID);
@@ -1247,7 +1247,7 @@ describe("applyCodexLiveCatalog", () => {
   });
 
   it("keeps image support from the account list when a live slug is outside its sibling family", () => {
-    const terra = "gpt-6.2-terra";
+    const terra = "codex-nova";
     const sol = "gpt-6.1-sol";
     const bundled = base.find(
       (entry) => entry.provider === CHATGPT_OAUTH_PROVIDER && entry.id === sol,
@@ -1285,7 +1285,7 @@ describe("applyCodexLiveCatalog", () => {
 
   it("keeps bundled image support when the account omits input modalities", () => {
     const sol = "gpt-6.1-sol";
-    const terra = "gpt-6.2-terra";
+    const terra = "codex-nova";
     const parsed = (inputModalities: null | undefined | string[]) =>
       parseCodexCatalog(
         catalogPayload([

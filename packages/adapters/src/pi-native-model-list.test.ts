@@ -84,3 +84,14 @@ it("names a newer family version after its sibling", () => {
   const models = applyPiModelCompatibility(builtinModels());
   expect(liveModelSibling(models, "anthropic", "claude-fable-5-2")?.name).toBe("Claude Fable 5.2");
 });
+
+it("names and sizes a newer mid-name version after its own family", () => {
+  const models = applyPiModelCompatibility(builtinModels());
+  const sibling = models.getModel("openai-codex", "gpt-6.1-sol")!;
+  const model = liveModelSibling(models, "openai-codex", "gpt-6.2-sol");
+  expect(model).toMatchObject({
+    name: sibling.name.replace("6.1", "6.2"),
+    reasoning: sibling.reasoning,
+    contextWindow: sibling.contextWindow,
+  });
+});

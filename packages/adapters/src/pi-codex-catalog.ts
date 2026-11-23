@@ -15,11 +15,11 @@ import { CHATGPT_OAUTH_PROVIDER, oauthCredentialAccountId } from "./pi-oauth.js"
 
 /**
  * The ChatGPT backend reports which Codex models a subscription account can call.
- * `client_version` is pinned so reads stay deterministic; bump it to ask the
- * backend for a newer compatibility view.
+ * It hides models newer than the `client_version` asked with, and runs send no
+ * version, so ask above every release to list each model the account can call.
  */
 export const CODEX_MODELS_ENDPOINT = "https://chatgpt.com/backend-api/codex/models";
-const CODEX_CLIENT_VERSION = "0.159.3";
+const CODEX_CLIENT_VERSION = "999.0.0";
 
 const CODEX_CATALOG_TIMEOUT_MS = 12_000;
 const CODEX_CATALOG_HARD_DEADLINE_MS = CODEX_CATALOG_TIMEOUT_MS + 10_000;
@@ -69,6 +69,7 @@ export interface CodexLiveCatalog {
     account: CodexCatalogAccount,
     opts?: { waitMs?: number },
   ): Promise<CodexCatalogModel[] | undefined>;
+  invalidate?(userId: string): void;
 }
 
 /**
@@ -264,6 +265,10 @@ export class CodexCatalogCache implements CodexLiveCatalog {
       staleMaxAgeMs: opts.staleMaxAgeMs ?? CATALOG_STALE_MAX_AGE_MS,
       maxEntries: MAX_CATALOG_CACHE_ENTRIES,
     });
+  }
+  /** Reads the member's account lists again on the next request. */
+  invalidate(userId: string): void {
+    this.cache.invalidate(`${userId}:`);
   }
   read(
     userId: string,

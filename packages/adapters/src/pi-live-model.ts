@@ -30,13 +30,21 @@ export function withLiveImageInput(
   return { ...model, input };
 }
 
+const DATE_OR_ALIAS = /-(?:\d{4}-\d{2}-\d{2}|\d{4,8}|latest)$/;
+const VERSION = /\d+(?:[.-]\d+)*/;
+
+/**
+ * gpt-6.2-sol and gpt-6.1-sol, or claude-fable-5-2 and claude-fable-5-1, are one family. Only the
+ * generation varies: llama-3-8b and llama-3.1-405b stay apart.
+ */
+function familyKey(id: string): string {
+  return id.replace(DATE_OR_ALIAS, "").replace(VERSION, "#");
+}
+
 /** "Claude Fable 5.1" for claude-fable-5-1 names claude-fable-5-2 "Claude Fable 5.2". */
 function familyName(sibling: Model<Api>, id: string): string {
   const version = (value: string) =>
-    value
-      .match(/(?:[-.]\d+)+$/)?.[0]
-      .slice(1)
-      .replace(/-/g, ".");
+    value.replace(DATE_OR_ALIAS, "").match(VERSION)?.[0].replace(/-/g, ".");
   const from = version(sibling.id);
   const to = version(id);
   if (!from || !to || !sibling.name.includes(from)) return id;
@@ -73,12 +81,12 @@ export function liveModelSibling(
     while (n < id.length && id[n] === other[n]) n++;
     return n;
   };
-  const sibling = [...siblings].sort((a, b) => prefixLength(b.id) - prefixLength(a.id))[0]!;
-  // A date/alias variant, or a newer version number of the same name (claude-fable-5-2 next to
-  // claude-fable-5-1), proves the same family and its capabilities.
-  const family = (value: string) =>
-    value.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{4,8}|latest)$/, "").replace(/(?:[-.]\d+)+$/, "");
-  const sameFamily = family(id) === family(sibling.id);
+  // A sibling of the same family (a newer version, or a date/alias variant) proves the model's
+  // capabilities; otherwise the closest name only lends the protocol.
+  const family = siblings.filter((model) => familyKey(model.id) === familyKey(id));
+  const pool = family.length > 0 ? family : siblings;
+  const sibling = [...pool].sort((a, b) => prefixLength(b.id) - prefixLength(a.id))[0]!;
+  const sameFamily = family.length > 0;
   if (native && !sameFamily) return undefined;
   return {
     ...sibling,
