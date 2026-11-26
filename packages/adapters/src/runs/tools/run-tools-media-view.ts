@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { inferAttachmentMimeType } from "@rakazo/core";
 import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
+import type { LargeFileDrive } from "../../storage/large-file-drive.js";
+import { largeFileIdFromLink } from "../../storage/large-file-drive.js";
 import type { RunContext } from "../assembly/run-context.js";
 import type { ToolCall } from "./run-tool-gate.js";
 
@@ -116,6 +119,8 @@ export async function viewWorkspaceVideo(ctx: RunContext, call: ToolCall, filePa
 }
 
 const MEDIA_READER_MAX_BYTES = 300 * 1024 * 1024;
+/** Files sent through the shared folder stream from it, so they may be far larger. */
+const MEDIA_READER_LINK_MAX_BYTES = 2 * 1024 ** 3;
 /** The reader may watch a long recording; it gives up on its own side after ten minutes. */
 const MEDIA_READER_TIMEOUT_MS = 11 * 60_000;
 const DEFAULT_MEDIA_QUESTION =
@@ -156,35 +161,109 @@ export async function askMediaReader(
     return { error: "this file could not be read, or it is over 300 MB" };
   }
   const name = filePath.split("/").pop() || "media";
+  return postToMediaReader(
+    ctx,
+    reader,
+    name,
+    question,
+    new Blob([new Uint8Array(bytes)]),
+    fetchImpl,
+  );
+}
+
+async function postToMediaReader(
+  ctx: RunContext,
+  reader: MediaReader,
+  name: string,
+  question: string,
+  body: Blob | ReadableStream<Uint8Array>,
+  fetchImpl: typeof fetch,
+  size?: number,
+): Promise<{ answer: string } | { error: string }> {
   try {
     const response = await fetchImpl(`${reader.url}/read`, {
       method: "POST",
       headers: {
         ...(reader.token ? { authorization: `Bearer ${reader.token}` } : {}),
         "content-type": "application/octet-stream",
+        ...(size === undefined ? {} : { "content-length": String(size) }),
         "x-file-name": encodeURIComponent(name),
         "x-question": encodeURIComponent(question || DEFAULT_MEDIA_QUESTION),
       },
-      body: new Blob([new Uint8Array(bytes)]),
+      body,
+      ...(body instanceof Blob ? {} : { duplex: "half" }),
       redirect: "error",
       signal: AbortSignal.any([ctx.context.signal, AbortSignal.timeout(MEDIA_READER_TIMEOUT_MS)]),
-    });
-    const body = (await response.json().catch(() => ({}))) as { text?: unknown; error?: unknown };
-    if (!response.ok || typeof body.text !== "string")
+    } as RequestInit);
+    const result = (await response.json().catch(() => ({}))) as { text?: unknown; error?: unknown };
+    if (!response.ok || typeof result.text !== "string")
       return {
-        error: `the media reader failed: ${typeof body.error === "string" ? body.error.slice(0, 300) : `HTTP ${response.status}`}`,
+        error: `the media reader failed: ${typeof result.error === "string" ? result.error.slice(0, 300) : `HTTP ${response.status}`}`,
       };
-    return { answer: body.text };
+    return { answer: result.text };
   } catch (error) {
     ctx.context.signal.throwIfAborted();
-    const name = error instanceof Error ? error.name : "";
+    const errorName = error instanceof Error ? error.name : "";
     return {
       error:
-        name === "TimeoutError"
+        errorName === "TimeoutError"
           ? "the media reader took too long"
           : "the media reader is unreachable",
     };
   }
+}
+
+/**
+ * A video or audio file sent through the shared folder (too large for chat): the server streams it
+ * from there to the media reader, so it never needs to fit on the bot's computer.
+ */
+export async function readLinkedMedia(
+  ctx: RunContext,
+  link: string,
+  question: string,
+  drive: Pick<LargeFileDrive, "download"> | undefined,
+  reader = mediaReaderFromEnv(),
+  fetchImpl: typeof fetch = fetch,
+) {
+  const fileId = largeFileIdFromLink(link);
+  if (!fileId) return undefined;
+  if (!reader || !drive)
+    return {
+      error: "files in the shared folder cannot be watched or heard on this server",
+      path: link,
+    };
+  let file: Awaited<ReturnType<LargeFileDrive["download"]>>;
+  try {
+    file = await drive.download(fileId, ctx.context.signal);
+  } catch {
+    ctx.context.signal.throwIfAborted();
+    return {
+      error: "this file is not in the shared folder, or it could not be downloaded",
+      path: link,
+    };
+  }
+  const type = inferAttachmentMimeType(file.name);
+  if (!type.startsWith("video/") && !type.startsWith("audio/")) {
+    await file.body.cancel();
+    return { error: "only video and audio files in the shared folder can be read", path: link };
+  }
+  if (file.size > MEDIA_READER_LINK_MAX_BYTES) {
+    await file.body.cancel();
+    return { error: "this file is over 2 GB, too large to watch", path: link };
+  }
+  const result = await postToMediaReader(
+    ctx,
+    reader,
+    file.name,
+    question,
+    file.body,
+    fetchImpl,
+    file.size,
+  );
+  const key = type.startsWith("video/") ? "watched" : "heard";
+  return "answer" in result
+    ? { path: link, name: file.name, [key]: result.answer }
+    : { error: result.error, path: link };
 }
 
 /** Audio is heard through the media reader; without one the model cannot listen. */

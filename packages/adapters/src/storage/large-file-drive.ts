@@ -23,6 +23,14 @@ export type LargeFileDriveConfig = {
 
 export type LargeFile = { id: string; name: string; size: number; link: string };
 
+/** The Drive file id in a shared-folder link (drive.google.com/file/d/<id>/...), if it is one. */
+export function largeFileIdFromLink(link: string): string | undefined {
+  const match = /^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,200})(?:[/?#]|$)/.exec(
+    link.trim(),
+  );
+  return match?.[1];
+}
+
 export class LargeFileError extends Error {}
 
 /** A file name safe to store: no path parts or control characters, within Drive's length. */
@@ -112,6 +120,23 @@ export class LargeFileDrive {
     if (file.trashed || !file.parents?.includes(this.config.folderId) || !file.webViewLink)
       throw new LargeFileError("Unknown file");
     return { id: file.id, name: file.name, size: Number(file.size ?? 0), link: file.webViewLink };
+  }
+
+  /** Streams a file of the shared folder, for the server's own use (never handed to a client). */
+  async download(
+    fileId: string,
+    signal?: AbortSignal,
+  ): Promise<LargeFile & { body: ReadableStream<Uint8Array> }> {
+    const file = await this.finished(fileId);
+    const res = await this.fetch(`${FILES_URL}/${file.id}?alt=media`, {
+      headers: { authorization: `Bearer ${await this.accessToken()}` },
+      ...(signal ? { signal } : {}),
+    });
+    if (!res.ok || !res.body) {
+      await res.body?.cancel();
+      throw new LargeFileError(`Could not download the file (${res.status})`);
+    }
+    return { ...file, body: res.body };
   }
 }
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   listenWorkspaceAudio,
   mediaReaderFromEnv,
+  readLinkedMedia,
   viewWorkspaceVideo,
   watchWorkspaceVideo,
 } from "./run-tools-media-view.js";
@@ -135,5 +136,56 @@ describe("media reader", () => {
       path: "clip.mp4",
       watched: "people talk about lunch",
     });
+  });
+});
+
+describe("media in the shared folder", () => {
+  const reader = { url: "http://reader.test", token: "t0k" };
+  const link = "https://drive.google.com/file/d/16DVJNUJKXTHV8Oabcdef/view?usp=drivesdk";
+  const drive = (name: string, size = 10) => ({
+    download: vi.fn(async () => ({
+      id: "16DVJNUJKXTHV8Oabcdef",
+      name,
+      size,
+      link,
+      body: new Blob(["video bytes"]).stream(),
+    })),
+  });
+
+  it("ignores paths that are not shared-folder links", async () => {
+    expect(
+      await readLinkedMedia(ctx({}).ctx, "clip.mp4", "", drive("a.mp4"), reader),
+    ).toBeUndefined();
+  });
+
+  it("streams a linked video from the folder to the reader", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ text: "a car drives by" })));
+    const shared = drive("2026-11-20 23-15-25.mp4");
+    const result = await readLinkedMedia(
+      ctx({}).ctx,
+      link,
+      "what happens?",
+      shared,
+      reader,
+      fetchMock,
+    );
+    expect(result).toEqual({
+      path: link,
+      name: "2026-11-20 23-15-25.mp4",
+      watched: "a car drives by",
+    });
+    expect(shared.download).toHaveBeenCalledWith("16DVJNUJKXTHV8Oabcdef", expect.anything());
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["content-length"]).toBe("10");
+  });
+
+  it("refuses files that are not video or audio", async () => {
+    const result = await readLinkedMedia(ctx({}).ctx, link, "", drive("report.pdf"), reader);
+    expect(result).toMatchObject({ error: expect.stringContaining("only video and audio") });
+  });
+
+  it("says so when the server has no reader or folder", async () => {
+    const result = await readLinkedMedia(ctx({}).ctx, link, "", undefined, reader);
+    expect(result).toMatchObject({ error: expect.stringContaining("cannot be watched") });
   });
 });

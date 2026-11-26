@@ -194,7 +194,7 @@ export const computerTools: ConnectorTool[] = [
   },
   {
     name: "read_file",
-    description: `Read a UTF-8 text file, look at an image, or watch a video or listen to audio from this bot's home (sound and speech included, answered in text; pass question to say what to find out). On a Team Computer, relative paths use the bot folder and shared/... accesses shared work. Open other binary files with open_path. Long text comes in line ranges; follow nextOffset. Text over ${READ_FILE_MAX_KB} KB: use shell.`,
+    description: `Read a UTF-8 text file, look at an image, or watch or hear a video or audio file (answered in text; question says what to find; a large chat file's drive.google.com link works as path) from this bot's home. On a Team Computer, relative paths use the bot folder and shared/... accesses shared work. Open other binary files with open_path. Long text comes in line ranges; follow nextOffset. Text over ${READ_FILE_MAX_KB} KB: use shell.`,
     inputSchema: {
       type: "object",
       properties: {

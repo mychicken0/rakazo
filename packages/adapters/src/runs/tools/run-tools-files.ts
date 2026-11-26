@@ -21,6 +21,7 @@ import { mediaVideoProviderForSource, readMediaJobSource } from "../../media/med
 import { hostedMediaPrice } from "../../media/media-usage.js";
 import { mediaDelivery, scheduleMediaPoll } from "../../media/media-video-poll.js";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
+import { largeFileDriveFromEnv } from "../../storage/large-file-drive.js";
 import { attachWorkspaceFileToThread } from "../../storage/thread-artifacts.js";
 import type { RunWorkspace } from "../../tools/workspace-file-tools.js";
 import {
@@ -34,7 +35,14 @@ import { textContentArg } from "../turn/tool-text.js";
 import { readStoppedRunFile } from "./run-stopped-file.js";
 import type { ToolCall, ToolHandlers } from "./run-tool-gate.js";
 import { recordComputerAction } from "./run-tools-computer.js";
-import { listenWorkspaceAudio, watchWorkspaceVideo } from "./run-tools-media-view.js";
+import {
+  listenWorkspaceAudio,
+  readLinkedMedia,
+  watchWorkspaceVideo,
+} from "./run-tools-media-view.js";
+
+/** The shared folder large chat files go to; the server reads from it, so no origin. */
+const sharedFolder = largeFileDriveFromEnv(process.env, "");
 
 export type AttachmentBlock = Extract<MessageBlock, { kind: "image" | "file" }>;
 
@@ -179,11 +187,14 @@ export const fileTools: ToolHandlers = {
     const { deps } = ctx;
     const { args } = call;
     const mediaPath = String(args.path ?? "");
+    const question = typeof args.question === "string" ? args.question.trim() : "";
+    // A file too large for chat arrives as a shared-folder link; video and audio stream from there.
+    const linked = await readLinkedMedia(ctx, mediaPath, question, sharedFolder);
+    if (linked) return linked;
     const mediaType = inferAttachmentMimeType(mediaPath);
     if (isAttachmentImageMimeType(mediaType)) return viewWorkspaceImage(ctx, call, mediaPath);
     // The runtime gives models text and images only, so video and audio go to the media reader,
     // and a video also arrives as frames.
-    const question = typeof args.question === "string" ? args.question.trim() : "";
     if (mediaType.startsWith("video/")) return watchWorkspaceVideo(ctx, call, mediaPath, question);
     if (mediaType.startsWith("audio/")) return listenWorkspaceAudio(ctx, call, mediaPath, question);
     const workspace = runWorkspace(ctx, call);
