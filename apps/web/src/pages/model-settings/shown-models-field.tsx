@@ -1,4 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { useListSearch } from "@rakazo/chat-ui/hooks";
 import type { ModelCatalogEntry, ModelCredential } from "@rakazo/contracts";
 import { canonicalPiProviderId } from "@rakazo/contracts";
 import { modelCatalogSearchText } from "@rakazo/core";
@@ -17,9 +18,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useSpaceRpc } from "../../lib/space-rpc";
-import { useListSearch } from "../../lib/use-list-search";
-import { errorText } from "../../lib/user-error";
+import { useSpaceRpc } from "../../lib/query/space-rpc";
+import { errorText } from "../../lib/query/user-error";
 
 /** Which of a connection's provider's models the pickers list. Display only; empty shows all. */
 export function ShownModelsField({

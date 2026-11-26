@@ -8,7 +8,6 @@ import {
   MAX_DESKTOP_DISPLAY,
   resetDesktopRuntimeCommand,
   screenPorts,
-  shellQuote,
   stopBrowserCommand,
   stopExtraScreenCommand,
   stopScreenTransportsCommand,
@@ -26,7 +25,7 @@ import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
-import { canReleaseScreenLease, canTakeScreenLease } from "@rakazo/core";
+import { canReleaseScreenLease, canTakeScreenLease } from "@rakazo/core/node/screen-lease";
 import type Docker from "dockerode";
 import { z } from "zod";
 import type { SandboxInput } from "./computer-spec.js";
@@ -249,6 +248,12 @@ export function toSandboxInput(input: {
   };
 }
 
+function refuseOlderScreenLease(slot: ScreenAssignment, leaseId?: string) {
+  if (leaseId && !canTakeScreenLease(slot.leaseId, leaseId)) {
+    throw new Error("This Team Computer screen is owned by a newer execution.");
+  }
+}
+
 export function nextScreenIndex(
   assigned: Map<string, ScreenAssignment>,
   screenId: string,
@@ -261,13 +266,7 @@ export function nextScreenIndex(
       throw new Error("This Team Computer screen is still being released.");
     }
     if (leaseId) {
-      if (
-        existing.leaseId &&
-        existing.leaseId !== leaseId &&
-        !canTakeScreenLease(existing.leaseId, leaseId)
-      ) {
-        throw new Error("This Team Computer screen is owned by a newer execution.");
-      }
+      refuseOlderScreenLease(existing, leaseId);
       if (existing.leaseId !== leaseId && canTakeScreenLease(existing.leaseId, leaseId)) {
         existing.leaseId = leaseId;
         delete existing.idleAt;
@@ -357,6 +356,18 @@ export async function teardownReleasedScreen(
   } else {
     completeReleasedScreen(assigned, screenId, index);
   }
+}
+
+export async function retryFailedScreenTeardown(
+  assigned: Map<string, ScreenAssignment>,
+  screenId: string,
+  leaseId: string | undefined,
+  stop: (index: number) => Promise<{ code: number; stderr: string }>,
+) {
+  const slot = assigned.get(screenId);
+  if (!slot?.releasing) return;
+  refuseOlderScreenLease(slot, leaseId);
+  await teardownReleasedScreen(assigned, screenId, slot.index, () => stop(slot.index));
 }
 
 export interface ScreenAssignment {
@@ -467,17 +478,6 @@ export function screenReleaseStopCommand(
     return stopBrowserCommand(options.screenId);
   }
   return "";
-}
-
-export function stopScreensCommand(screens: Array<{ screenId: string; index: number }>) {
-  return [
-    "set -eu",
-    "failed=0",
-    ...screens.map(
-      ({ screenId }) => `bash -eu -c ${shellQuote(stopBrowserCommand(screenId))} || failed=1`,
-    ),
-    '[ "$failed" -eq 0 ] || { echo "computer browser failed to stop" >&2; exit 1; }',
-  ].join("\n");
 }
 
 export function resetManagedScreensCommand() {
@@ -594,8 +594,9 @@ export function containerActionSteps(
 
 export function normalizeWorkspaceRelative(value: string) {
   const normalized = value.replace(/\\/g, "/").replace(/^\/+/, "");
-  const segments = normalized.split("/").filter(Boolean);
-  if (segments.some((segment) => segment === "." || segment === "..")) {
+  // "." stays where it is, so "." and "./notes" mean the root and notes; only ".." can leave.
+  const segments = normalized.split("/").filter((segment) => segment && segment !== ".");
+  if (segments.includes("..")) {
     throw new Error("path escapes the computer workspace");
   }
   return segments.join("/");
@@ -773,11 +774,17 @@ export function demuxDockerStream(buffer: Buffer): { stdout: string; stderr: str
 
 /**
  * Environment for commands in a computer: the bot's shell tool and the user's terminal share
- * it. Neither exec sets a Docker `User`, so both run as the container's workspace user.
+ * it, including this screen's CDP port. Neither exec sets a Docker `User`, so both run as the
+ * container's workspace user.
  */
-export function computerCommandEnv(layout: { display: string }) {
+export function computerCommandEnv(
+  layout: Pick<ReturnType<typeof screenPorts>, "display" | "debugPort"> | undefined,
+) {
   return [
-    `DISPLAY=${layout.display}`,
+    // Without a screen, clear the container's DISPLAY=:1 so graphical commands fail.
+    ...(layout
+      ? [`DISPLAY=${layout.display}`, `RAKAZO_CDP_PORT=${layout.debugPort}`]
+      : ["DISPLAY="]),
     "HOME=/home/rakazo",
     "PATH=/home/rakazo/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "NPM_CONFIG_PREFIX=/home/rakazo/.local",

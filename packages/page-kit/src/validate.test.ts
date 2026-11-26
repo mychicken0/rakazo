@@ -229,6 +229,49 @@ describe("checkPageSource", () => {
     ).toEqual({ ok: true, code: expect.any(String) });
   });
 
+  it("warns, without refusing, about icon names the kit does not have and offers close ones", () => {
+    const result = checkPageSource(
+      page(
+        'const stops = [{ title: "Fly", icon: "airplane" }, { title: "Stay", icon: "hotel" }];\nconst App = () => <Page title="t">\n<Icon name="alert-triangle" />\n<Callout icon={"HomeSweet"} lead="x" />\n<Steps steps={stops} />\n</Page>;',
+      ),
+    );
+    expect(result).toEqual({
+      ok: true,
+      code: expect.any(String),
+      warnings: [
+        'line 1: no kit icon is named "airplane", and an unknown icon draws nothing. Did you mean "plane"?',
+        'line 3: no kit icon is named "alert-triangle", and an unknown icon draws nothing. Did you mean "triangle-alert", "circle-alert"?',
+        'line 4: no kit icon is named "HomeSweet", and an unknown icon draws nothing. Pick one from the icon list in the guide.',
+      ],
+    });
+  });
+
+  it("warns when a plain element loads an image: name only kit components resolve", () => {
+    const result = checkPageSource(
+      page(
+        'const App = () => <Page title="t">\n<img src="image:harbour" alt="image: harbour" />\n<img src={"image:quay"} />\n<Image src="image:harbour" />\n</Page>;',
+      ),
+    );
+    expect(result).toEqual({
+      ok: true,
+      code: expect.any(String),
+      warnings: [
+        'line 2: <img> does not load "image:harbour"; only kit components resolve image: names, so use <Image src="image:harbour" />.',
+        'line 3: <img> does not load "image:quay"; only kit components resolve image: names, so use <Image src="image:quay" />.',
+      ],
+    });
+  });
+
+  it("leaves the icon props of the page's own components alone", () => {
+    expect(
+      checkPageSource(
+        page(
+          'const Badge = ({ icon }) => <b>{icon}</b>;\nconst Icon = ({ name }) => <i>{name}</i>;\nconst App = () => <><Badge icon="logo" /><Icon name="logo" /></>;',
+        ),
+      ),
+    ).toEqual({ ok: true, code: expect.any(String) });
+  });
+
   it("rejects a component named like a kit component that uses that component inside itself", () => {
     const result = checkPageSource(
       'export default function Status() {\n  return <Page title="t"><Status tone="success">Up</Status></Page>;\n}\n',
@@ -253,6 +296,26 @@ describe("checkPageSource", () => {
         ),
       ),
     ).toEqual({ ok: true, code: expect.any(String) });
+  });
+
+  it.each([
+    "function () { return <Status />; }",
+    "() => <Status />",
+    "() => React.createElement(Status, null)",
+  ])("accepts a harmless kit-name helper before default export %s", (exported) => {
+    expect(
+      checkPageSource(
+        `function Status() { return <Text>Ready</Text>; }\nexport default ${exported};`,
+      ),
+    ).toEqual({ ok: true, code: expect.any(String) });
+  });
+
+  it("still rejects a recursive helper before an anonymous default export", () => {
+    expect(
+      checkPageSource(
+        "function Status() { return <Status />; }\nexport default function () { return <Status />; }",
+      ).ok,
+    ).toBe(false);
   });
 
   it("limits a page's size in bytes, not characters, before parsing it", () => {
@@ -317,6 +380,17 @@ describe("checkPageSource", () => {
       expect(result.ok).toBe(false);
       expect(result.ok ? [] : result.errors).toContain(
         "line 1: useTheme() must be called inside a component, not at the top level of the file.",
+      );
+    });
+
+    it("handles a source-sized sequence of semicolon-free arrows and ends their scopes", () => {
+      const declarations = Array.from({ length: 12000 }, (_, i) => `const a${i}=()=>1`).join("\n");
+      const result = checkPageSource(
+        `${declarations}\nconst value=useState(0)\nexport default () => <Text>Hello</Text>`,
+      );
+      expect(result.ok).toBe(false);
+      expect(result.ok ? [] : result.errors).toContain(
+        "line 12001: useState() must be called inside a component, not at the top level of the file.",
       );
     });
 

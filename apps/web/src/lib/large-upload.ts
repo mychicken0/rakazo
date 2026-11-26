@@ -1,4 +1,4 @@
-import type { RpcClient } from "./rpc";
+import type { RpcClient } from "./query/rpc";
 
 /** Chunk size for resumable uploads: a multiple of 256 KiB, as the storage service requires. */
 export const LARGE_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;

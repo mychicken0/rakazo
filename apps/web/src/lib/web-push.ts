@@ -1,4 +1,4 @@
-import type { RpcClient } from "./rpc";
+import type { RpcClient } from "./query/rpc";
 
 const DEVICE_KEY = "rakazo:web-push-device";
 

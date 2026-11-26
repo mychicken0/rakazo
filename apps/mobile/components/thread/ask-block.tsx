@@ -2,27 +2,29 @@ import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { LoginFieldInput } from "@rakazo/contracts";
 import { normalizeOneTimeCode, vaultKind } from "@rakazo/contracts";
-import { isSecretAskBlock } from "@rakazo/core";
+import { isQuestionAskBlock, isSecretAskBlock, siteHost } from "@rakazo/core";
+import { secretAnswerErrorText } from "@rakazo/i18n/vault";
 import { fontWeight, typeScale } from "@rakazo/ui-tokens";
 import { useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { plainAskTitle } from "../../lib/ask-title";
-import type { MobileMessage } from "../../lib/mobile-types";
-import { useMobileTokens } from "../../lib/native";
-import { secretDestinationLabel, siteHost } from "../../lib/secret-destination";
-import { secretFieldTraits } from "../../lib/secret-field-traits";
-import { errorText } from "../../lib/user-error";
-import { vaultKindSymbol } from "../../lib/vault";
-import { NativeActionButton } from "../native-action-button";
-import { NativeSymbol } from "../native-symbol";
-import { SecretAskSheet } from "../secret-ask-sheet";
-import { VaultItemEditor } from "../vault-item-editor";
-import { VaultTile } from "../vault-tile";
+import type { MobileMessage } from "../../lib/api/mobile-types";
+import { errorText } from "../../lib/api/user-error";
+import { plainAskTitle } from "../../lib/cards/ask-title";
+import { useMobileTokens } from "../../lib/native/native";
+import { secretDestinationLabel } from "../../lib/vault/secret-destination";
+import { secretFieldTraits } from "../../lib/vault/secret-field-traits";
+import { vaultKindSymbol } from "../../lib/vault/vault";
+import { SecretAskSheet } from "../cards/secret-ask-sheet";
+import { NativeActionButton } from "../native/native-action-button";
+import { NativeSymbol } from "../native/native-symbol";
+import { VaultItemEditor } from "../vault/vault-item-editor";
+import { VaultTile } from "../vault/vault-tile";
 import type { MessageActionProps } from "./message-bubble";
 
 export function AskBlock({
   ask,
   canAnswer,
+  answerIsSeparate,
   canDismiss,
   onAnswer,
   onDismiss,
@@ -30,6 +32,7 @@ export function AskBlock({
 }: {
   ask: Extract<MobileMessage["blocks"][number], { kind: "ask" }>;
   canAnswer: boolean;
+  answerIsSeparate?: boolean;
   canDismiss: boolean;
   onAnswer: (
     answer: string,
@@ -52,10 +55,10 @@ export function AskBlock({
   const [sentOnce, setSentOnce] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const answered = saved || dismissed || ask.status === "answered";
+  const answeredQuestion = answered && isQuestionAskBlock(ask);
   const secretInput = isSecretAskBlock(ask);
   const loginInput = secretInput && ask.credential?.auth.type === "login";
   const itemType = secretInput ? ask.credential?.auth.type : undefined;
-  // A login, card or contact is filled in a sheet; the card itself is one compact row.
   const sheetInput = itemType === "login" || itemType === "card" || itemType === "contact";
   // A login, credential or code is for the run's user, so only they can fill one in; others see
   // the card without fields or buttons.
@@ -99,7 +102,11 @@ export function AskBlock({
       await onAnswer(submitValue);
       if (secretInput) setSaved(true);
     } catch (cause) {
-      setError(secretInput ? t`Could not send answer` : errorText(cause, t`Could not send answer`));
+      setError(
+        secretInput
+          ? secretAnswerErrorText(cause, t`Could not send answer`)
+          : errorText(cause, t`Could not send answer`),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -122,6 +129,13 @@ export function AskBlock({
     const closeSheet = () => {
       if (session === sheetSession.current) setSheetOpen(false);
     };
+    // Turned down from inside the sheet, which shows its own failure.
+    const dismissFromSheet = canDismiss
+      ? async () => {
+          await onDismiss();
+          setDismissed(true);
+        }
+      : undefined;
     return (
       <View style={[askRowStyles.card, { backgroundColor: tokens.card }]}>
         <View style={askRowStyles.row}>
@@ -132,64 +146,44 @@ export function AskBlock({
             <NativeSymbol ios={symbol.ios} android={symbol.android as never} size={17} />
           </VaultTile>
           <View style={askRowStyles.text}>
-            <Text
-              {...actionProps}
-              numberOfLines={2}
-              style={{ color: tokens.foreground, ...typeScale.cardTitle }}
-            >
+            <Text {...actionProps} style={{ color: tokens.foreground, ...typeScale.cardTitle }}>
               {title}
             </Text>
             {destination ? (
-              <Text
-                numberOfLines={1}
-                style={{ color: tokens.mutedForeground, ...typeScale.secondary }}
-              >
+              <Text style={{ color: tokens.mutedForeground, ...typeScale.secondary }}>
                 {destination}
               </Text>
             ) : null}
           </View>
-          {answered ? (
-            <View style={askRowStyles.done}>
-              {dismissed || ask.dismissed ? null : (
-                <NativeSymbol
-                  ios="checkmark"
-                  android="checkmark"
-                  size={14}
-                  color={tokens.mutedForeground}
-                />
-              )}
-              <Text
-                style={{
-                  color: tokens.mutedForeground,
-                  ...typeScale.secondary,
-                  fontWeight: fontWeight.medium,
-                }}
-              >
-                {answeredLabel}
-              </Text>
-            </View>
-          ) : canAnswer && !ownerOnly ? (
-            <NativeActionButton
-              label={t`Add`}
-              disabled={submitting}
-              fill={false}
-              prominence="secondary"
-              size="compact"
-              onPress={openSheet}
-            />
-          ) : null}
         </View>
-        {!answered && canAnswer && !ownerOnly && canDismiss ? (
-          <View style={askInputStyles.buttons}>
-            <NativeActionButton
-              label={t`Dismiss`}
-              disabled={submitting}
-              fill={false}
-              prominence="plain"
-              size="compact"
-              onPress={() => void dismiss()}
-            />
+        {answered ? (
+          <View style={askRowStyles.done}>
+            {dismissed || ask.dismissed ? null : (
+              <NativeSymbol
+                ios="checkmark"
+                android="checkmark"
+                size={14}
+                color={tokens.mutedForeground}
+              />
+            )}
+            <Text
+              style={{
+                color: tokens.mutedForeground,
+                ...typeScale.secondary,
+                fontWeight: fontWeight.medium,
+              }}
+            >
+              {answeredLabel}
+            </Text>
           </View>
+        ) : canAnswer && !ownerOnly ? (
+          <NativeActionButton
+            label={t`Continue`}
+            disabled={submitting}
+            fill={false}
+            style={askRowStyles.action}
+            onPress={openSheet}
+          />
         ) : null}
         {!answered && !canAnswer ? (
           <Text style={{ color: tokens.mutedForeground, ...typeScale.caption }}>
@@ -209,6 +203,7 @@ export function AskBlock({
             pending={canAnswer && !answered && !ownerOnly}
             onClose={closeSheet}
             loginFields={ask.loginFields}
+            onDismiss={dismissFromSheet}
             onSave={async (fields, remember) => {
               if (remember) await onAnswer("", fields);
               else await onAnswer("", fields, false);
@@ -224,6 +219,7 @@ export function AskBlock({
             ask
             title={title}
             onClose={closeSheet}
+            onDismiss={dismissFromSheet}
             onSave={async ({ value }) => {
               if (value === undefined) throw new Error("No value");
               await onAnswer(value);
@@ -248,8 +244,10 @@ export function AskBlock({
     >
       <Text
         {...actionProps}
-        numberOfLines={secretInput ? 2 : undefined}
-        style={{ color: tokens.foreground, ...typeScale.cardTitle }}
+        style={{
+          color: answeredQuestion ? tokens.mutedForeground : tokens.foreground,
+          ...typeScale.cardTitle,
+        }}
       >
         {plainAskTitle(ask.text)}
       </Text>
@@ -269,11 +267,14 @@ export function AskBlock({
       {ask.detail && (!secretInput || ask.oneTimeCode) ? (
         <Text style={{ color: tokens.mutedForeground, ...typeScale.secondary }}>{ask.detail}</Text>
       ) : null}
-      {answered ? (
+      {answerIsSeparate ? null : answered ? (
         <Text
           style={{
             // Dismissed reads like a declined approval, not a success.
-            color: dismissed || ask.dismissed ? tokens.mutedForeground : tokens.success,
+            color:
+              answeredQuestion || dismissed || ask.dismissed
+                ? tokens.mutedForeground
+                : tokens.success,
             ...typeScale.secondary,
             fontWeight: fontWeight.medium,
             ...(secretInput ? { marginTop: 12 } : null),
@@ -281,7 +282,7 @@ export function AskBlock({
         >
           {secretInput ? answeredLabel : t`Answered: ${ph({ answer: ask.answer ?? t`Done` })}`}
         </Text>
-      ) : canAnswer && ownerOnly ? null : canAnswer ? (
+      ) : !secretInput ? null : canAnswer && ownerOnly ? null : canAnswer ? (
         <>
           <TextInput
             accessibilityLabel={secretInput ? secretLabel : t`Type your answer`}
@@ -303,24 +304,22 @@ export function AskBlock({
             ]}
           />
           <View style={askInputStyles.buttons}>
-            <NativeActionButton
-              label={submitLabel}
-              disabled={incomplete}
-              busy={submitting}
-              fill={secretInput}
-              style={secretInput ? askInputStyles.button : undefined}
-              onPress={() => void submit()}
-            />
             {secretInput && canDismiss ? (
               <NativeActionButton
                 label={t`Dismiss`}
                 disabled={submitting}
-                fill={secretInput}
-                style={secretInput ? askInputStyles.button : undefined}
-                prominence="secondary"
+                fill={false}
+                prominence="quiet"
                 onPress={() => void dismiss()}
               />
             ) : null}
+            <NativeActionButton
+              label={submitLabel}
+              disabled={incomplete}
+              busy={submitting}
+              fill={false}
+              onPress={() => void submit()}
+            />
           </View>
         </>
       ) : (
@@ -337,10 +336,11 @@ export function AskBlock({
 
 const askRowStyles = StyleSheet.create({
   card: { width: "100%", borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
-  row: { flexDirection: "row", alignItems: "center", gap: 12 },
+  row: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   tile: { width: 34, height: 34, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   text: { flex: 1, gap: 2 },
-  done: { flexDirection: "row", alignItems: "center", gap: 4 },
+  done: { alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4 },
+  action: { alignSelf: "flex-end" },
 });
 
 const askInputStyles = StyleSheet.create({
@@ -351,16 +351,12 @@ const askInputStyles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
-  button: {
-    flex: 1,
-    minWidth: 100,
-  },
   // Wraps at large text sizes so neither button is pushed off the card.
   buttons: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "flex-start",
+    justifyContent: "flex-end",
     alignItems: "center",
-    gap: 6,
+    gap: 12,
   },
 });

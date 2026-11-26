@@ -1,7 +1,7 @@
 import type { ThreadMessage } from "@rakazo/contracts";
 
 type ToolStep = Extract<ThreadMessage["blocks"][number], { kind: "steps" }>["steps"][number];
-export type ToolCall = NonNullable<ToolStep["calls"]>[number];
+export type ToolCall = NonNullable<ToolStep["details"]>[number];
 
 export type ToolCallField = { key: string; value: string; code: boolean };
 
