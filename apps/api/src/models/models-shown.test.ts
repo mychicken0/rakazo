@@ -16,7 +16,10 @@ function setup() {
   const updateMany = vi.fn(async ({ where }: { where: { id: string; userId: string } }) => ({
     count: where.id === "credential-one" && where.userId === owner.userId ? 1 : 0,
   }));
-  const prisma = { userModelCredential: { updateMany } } as unknown as PrismaClient;
+  const prisma = {
+    userModelCredential: { updateMany },
+    space: { findUnique: vi.fn(async () => ({ pausedAt: null })) },
+  } as unknown as PrismaClient;
   const handler = new RPCHandler(createRouter({ prisma } as unknown as RouterDeps));
   const call = async (input: unknown) => {
     const { response } = await handler.handle(

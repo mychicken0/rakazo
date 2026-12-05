@@ -12,6 +12,7 @@ import {
   assertHeaderSafeApiKey,
   ConnectionSetupError,
   canonicalPiProviderId,
+  DEFAULT_MODEL_CONTEXT_WINDOW,
   MODEL_KEY_REJECTED_ERROR,
   trimEndChars,
 } from "@rakazo/contracts";
@@ -420,7 +421,8 @@ function buildPiCatalog(): PiCatalogEntry[] {
       subscription: false,
       reasoning: true,
       thinkingLevels: ["off", "minimal", "low", "medium", "high"],
-      ...(catalogProbeBaseUrls.has("openrouter") ? { catalogProbe: true } : {}),
+      contextWindow: DEFAULT_MODEL_CONTEXT_WINDOW,
+      live: true,
       ...(modelProviderDefinition("openrouter")?.dataRetentionControl
         ? { dataRetentionControl: true as const }
         : {}),

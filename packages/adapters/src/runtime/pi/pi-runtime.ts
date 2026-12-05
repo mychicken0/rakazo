@@ -50,7 +50,7 @@ import {
   restoreTurnCheckpoint,
   serializeTurnCheckpoint,
   unresolvedTurnCheckpointCalls,
-  withoutSavedMeetingResult,
+  withoutSavedToolEvidence,
 } from "../../runs/turn/turn-checkpoint.js";
 import { neutralizeSpeakerLabels } from "../context/history-speakers.js";
 import type { RuntimeContextDecision } from "../context/runtime-context.js";
@@ -59,6 +59,7 @@ import type { RejectedProviderRequest } from "../provider-request-shape.js";
 import { attachRejectedRequests, rejectedRequestsOf } from "../provider-request-shape.js";
 import { fallbackSystemPrompt } from "../runtime.prompt.js";
 import { withoutThinkingFrom } from "../thinking-signatures.js";
+import { withModelServerCheck } from "./models/pi-model-server-check.js";
 import { estimatePiImageTokens } from "./pi-image-context.js";
 import {
   ANSWERED_ON_RESUME,
@@ -291,7 +292,7 @@ export class PiAgentRuntime implements AgentRuntime {
           config: request.model,
           models,
           model: completionModel,
-          cardMaxTokens: cardOutputCeiling(model),
+          cardMaxTokens: cardOutputCeiling(model, selectedModel.hasCardCeiling),
           apiKey,
           credentials: selectedModel.credentials,
         };
@@ -362,6 +363,8 @@ export class PiAgentRuntime implements AgentRuntime {
               mode === "computer" && computer ? computer.model : model,
             )
           : undefined;
+        if (restored?.foundConnectorTools)
+          host.foundConnectorTools = new Map(restored.foundConnectorTools);
         const history =
           restored?.messages ??
           toHistory(
@@ -424,7 +427,7 @@ export class PiAgentRuntime implements AgentRuntime {
                 host.activeModel.config.thinkingLevel,
               ),
               systemPrompt,
-              initialMessages: history.map(withoutSavedMeetingResult),
+              initialMessages: history.map(withoutSavedToolEvidence),
             });
           } catch (error) {
             getLogger().warn("Pi session recording could not start", {
@@ -437,11 +440,13 @@ export class PiAgentRuntime implements AgentRuntime {
         let contextPolicy = createRuntimeContextPolicy(request, context, {
           credentialScope: apiKey,
           imageTokens: estimatePiImageTokens,
+          toolResultRecoveryNotice: host.toolResultRecovery?.notice,
         });
         const contextPolicyFor = (target: RuntimeModelTarget) =>
           createRuntimeContextPolicy({ ...request, model: target.config }, context, {
             credentialScope: target.credentials?.accessToken ?? target.apiKey,
             imageTokens: estimatePiImageTokens,
+            toolResultRecoveryNotice: host.toolResultRecovery?.notice,
           });
         let sentContext: { context: Context; sourceLength: number } | undefined;
         const prepareContext = (ctx: Context, m: Model<Api>) => {
@@ -832,6 +837,7 @@ export class PiAgentRuntime implements AgentRuntime {
             modelId: activeStreamTarget.model.id,
             systemPrompt,
             representedHistoryIds,
+            foundConnectorTools: host.foundConnectorTools,
           });
         host.captureCheckpoint = async (toolCallId, executionId) => {
           if (!request.onCheckpoint) return;
@@ -912,7 +918,7 @@ export class PiAgentRuntime implements AgentRuntime {
             // Before any copy is kept: the recording below, and the checkpoint and provider
             // payloads that reuse this same message object.
             redactAskUserDetailInMessage(event.message, request.secrets);
-            await piSession?.appendMessage(withoutSavedMeetingResult(event.message));
+            await piSession?.appendMessage(withoutSavedToolEvidence(event.message));
           }
           if (event.type === "tool_execution_start") {
             stopThinking();
@@ -1159,7 +1165,7 @@ export class PiAgentRuntime implements AgentRuntime {
                 unresolved.delete(call);
                 toolCalls += 1;
                 await piSession?.appendMessage(
-                  withoutSavedMeetingResult(agent.state.messages.at(-1)!),
+                  withoutSavedToolEvidence(agent.state.messages.at(-1)!),
                 );
                 if (host.pausePending || isTerminatingReplyResult(result)) {
                   if (!host.pausePending) {
@@ -1264,6 +1270,9 @@ export class PiAgentRuntime implements AgentRuntime {
           (!host.pausePending || signal.aborted)
         ) {
           let message = sanitizeProviderError(activeStreamTarget.model.provider, error);
+          const failedAfterAccepting =
+            terminalMessage?.role === "assistant" &&
+            providerFailures.get(terminalMessage.content) === true;
           if (
             !signal.aborted &&
             terminalMessage?.role === "assistant" &&
@@ -1280,13 +1289,13 @@ export class PiAgentRuntime implements AgentRuntime {
             message = modelFallbackFailure(fallbackState.primaryFailure, [
               ...fallbackState.backupOutcomes.values(),
             ]);
+          } else if (!failedAfterAccepting) {
+            message = await withModelServerCheck(message, activeStreamTarget.config, signal);
           }
           const failure = modelFailure(error, message, {
             provider: activeStreamTarget.config.provider,
             primaryProvider: fallbackState.request.model.provider,
-            failedAfterAccepting:
-              terminalMessage?.role === "assistant" &&
-              providerFailures.get(terminalMessage.content) === true,
+            failedAfterAccepting,
           });
           // Only a rejection nothing explains needs its request's shape to be reproduced.
           throw failure.constructor === Error

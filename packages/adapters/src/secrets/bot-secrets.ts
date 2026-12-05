@@ -88,3 +88,4 @@ export {
   SAVED_LOGIN_UNREADABLE,
   storeBotSecret,
 } from "./vault/vault-save.js";
+export { accountVaultSpaces } from "./vault/vault-spaces.js";

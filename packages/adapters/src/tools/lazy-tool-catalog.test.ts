@@ -1,7 +1,9 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { describe, expect, it, vi } from "vitest";
+import type { CatalogEntry } from "./lazy-tool-catalog.js";
 import {
   assertConnectorToolArgs,
+  CATALOG_LOAD,
   catalogEntries,
   catalogGroupLabel,
   DIRECT_TOOL_LIMIT,
@@ -10,6 +12,8 @@ import {
   formatNameIndexText,
   lazyCatalogTools,
   loadCatalogEntry,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_LOADED_DESCRIPTION_LENGTH,
   NAME_INDEX_MAX_NAMES,
   parseConnectorToolArgs,
   resolveCatalogCall,
@@ -132,7 +136,34 @@ const githubTools = serverTools("github", [
   ["search_code", "Search code across repositories"],
 ]);
 
+async function loadedDescription(entries: CatalogEntry[], id: string): Promise<unknown> {
+  for await (const event of executeLazyCatalogControl(
+    {
+      tool: "wrapper",
+      args: { id },
+      executionId: "exec",
+      route: { connectorId: "test", toolName: CATALOG_LOAD },
+    },
+    entries,
+    async function* () {},
+  )) {
+    if (event.type === "result") return (event.data as { description: unknown }).description;
+  }
+  return undefined;
+}
+
 describe("lazy tool catalog", () => {
+  it("ranks callable tools for schema search when a higher hit is oversized", () => {
+    const [oversized, callable] = tools(2);
+    const entries = catalogEntries([
+      { ...oversized!, inputSchema: { description: "a".repeat(SELECTED_SCHEMA_MAX_BYTES) } },
+      callable!,
+    ]);
+    expect(searchCatalog(entries, { query: "shared catalog", limit: 1 }, true)).toMatchObject({
+      tools: [{ id: "source-1:tool-1", inputSchema: callable!.inputSchema }],
+    });
+  });
+
   it("exposes tools directly at the limit and switches to lazy wrappers above it", () => {
     expect(tools(DIRECT_TOOL_LIMIT)).toHaveLength(20);
     expect(tools(DIRECT_TOOL_LIMIT + 1)).toHaveLength(21);
@@ -438,20 +469,33 @@ describe("lazy tool catalog", () => {
     expect(() => loadCatalogEntry(entries, { id: "oversized" })).toThrow("schema is too large");
   });
 
-  it("caps load descriptions like search", () => {
-    const long = "d".repeat(600);
+  it("loads a long description in full while search keeps it short", async () => {
     const entries = catalogEntries([
       {
         name: "verbose",
-        description: long,
+        description: "d".repeat(MAX_DESCRIPTION_LENGTH + 100),
         inputSchema: { type: "object", properties: {} },
         route: { connectorId: "test", resourceId: "src", toolName: "verbose" },
       },
     ]);
-    const entry = loadCatalogEntry(entries, { id: "src:verbose" });
-    expect(entry.tool.description).toHaveLength(600);
+
+    const loaded = await loadedDescription(entries, "src:verbose");
     const hits = searchCatalog(entries, { query: "verbose" });
-    expect("tools" in hits && hits.tools[0]?.description).toHaveLength(500);
+
+    expect(loaded).toHaveLength(MAX_DESCRIPTION_LENGTH + 100);
+    expect("tools" in hits && hits.tools[0]?.description).toHaveLength(MAX_DESCRIPTION_LENGTH);
+  });
+
+  it("caps a loaded description", async () => {
+    const entries = catalogEntries([
+      {
+        name: "flood",
+        description: "d".repeat(MAX_LOADED_DESCRIPTION_LENGTH + 1),
+        inputSchema: { type: "object", properties: {} },
+      },
+    ]);
+
+    expect(await loadedDescription(entries, "flood")).toHaveLength(MAX_LOADED_DESCRIPTION_LENGTH);
   });
 
   it("loads by exposed tool name as well as catalog id", () => {

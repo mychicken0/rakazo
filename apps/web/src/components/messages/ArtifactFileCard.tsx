@@ -4,6 +4,7 @@ import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import { artifactPreviewKind } from "@rakazo/contracts";
 import { artifactTypeLabel, fileSizeParts } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import {
   Button,
   CopyTextFallback,
@@ -29,21 +30,25 @@ import {
   X,
 } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { getOfficePreviews } from "../../lib/bootstrap";
 import { useCopyText } from "../../lib/copy-text";
 import type { ArtifactTarget } from "../../lib/pages/artifact-open";
 import {
   downloadArtifact,
   downloadArtifactBytes,
+  downloadArtifactUrl,
   fetchArtifactBytes,
   fetchArtifactPreviewPdf,
 } from "../../lib/pages/artifact-open";
+import { AttachmentPlaybackPausedContext } from "../../lib/pages/attachment-playback-context";
 import { selectFilePreviewContents } from "../../lib/pages/file-preview-selection";
 import { useObjectUrl } from "../../lib/pages/use-object-url";
 import { errorText } from "../../lib/query/user-error";
+import { useNearViewport } from "../../lib/use-near-viewport";
 import { BuiCard } from "../ai/primitives";
 import { IconTooltip } from "../IconTooltip";
+import { Notice } from "../Notice";
 import { PdfViewer } from "./PdfViewer";
 import { SandboxedHtmlViewer } from "./SandboxedHtmlViewer";
 
@@ -101,10 +106,11 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
   const previewable =
     isTextPreview(props.mimeType) || kind === "pdf" || (kind === "office" && getOfficePreviews());
 
-  async function startDownload() {
+  async function startDownload(src?: string) {
     setDownloadError(null);
     try {
-      await downloadArtifact(props.target, props.artifactId, props.name, props.mimeType);
+      if (src) downloadArtifactUrl(props.name, src);
+      else await downloadArtifact(props.target, props.artifactId, props.name, props.mimeType);
     } catch {
       setDownloadError(t`Could not download ${props.name}. Try again.`);
     }
@@ -123,20 +129,22 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
     );
   }
 
-  if (kind === "image") {
+  if (kind === "video") {
     return (
-      <ImageArtifactCard
-        key={JSON.stringify([props.target, props.artifactId])}
-        {...props}
-        onDownload={startDownload}
-        downloadError={downloadError}
-      />
+      <div className="w-md max-w-full">
+        <VideoArtifactPreview
+          key={JSON.stringify([props.target, props.artifactId, props.mimeType])}
+          {...props}
+          onDownload={startDownload}
+        />
+        {downloadError ? <DownloadError message={downloadError} /> : null}
+      </div>
     );
   }
 
-  if (kind === "video") {
+  if (kind === "image") {
     return (
-      <VideoArtifactCard
+      <ImageArtifactCard
         key={JSON.stringify([props.target, props.artifactId])}
         {...props}
         onDownload={startDownload}
@@ -390,9 +398,9 @@ function FilePreview({
             <Spinner aria-label={t`Loading preview…`} />
           </div>
         ) : state.status === "error" ? (
-          <div className="m-5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-destructive">
+          <Notice tone="error" className="m-5">
             {state.message}
-          </div>
+          </Notice>
         ) : kind === "html" && state.text !== undefined ? (
           <SandboxedHtmlViewer html={state.text} title={name} />
         ) : kind === "pdf" ? (
@@ -618,110 +626,31 @@ function ImageThumb({
   );
 }
 
-function VideoArtifactCard({
-  target,
-  artifactId,
-  name,
-  mimeType,
-  size,
-  onDownload,
-  downloadError,
-}: ArtifactFileCardProps & { onDownload: () => Promise<void>; downloadError: string | null }) {
-  const { t } = useLingui();
+function useArtifactPlayback({ target, artifactId, mimeType }: ArtifactFileCardProps) {
   const [state, setState] = useState<
-    | { status: "idle" | "loading" | "failed" }
-    | { status: "ready"; bytes: Uint8Array }
-    | { status: "error" }
-  >({ status: "idle" });
-  const cancelled = useRef(false);
-  useEffect(() => {
-    cancelled.current = false;
-    return () => {
-      cancelled.current = true;
-    };
-  }, []);
-
-  async function play() {
-    if (state.status !== "idle") return;
-    setState({ status: "loading" });
-    try {
-      const bytes = await fetchArtifactBytes(target, artifactId);
-      if (!cancelled.current) setState({ status: "ready", bytes });
-    } catch {
-      if (!cancelled.current) setState({ status: "error" });
-    }
-  }
-
-  const playing = state.status === "ready";
-  return (
-    <div>
-      <div className="w-fit min-w-[280px] max-w-full">
-        {playing ? (
-          <BuiCard className="mb-2 overflow-hidden bg-muted">
-            <VideoPreview
-              bytes={state.bytes}
-              mimeType={mimeType}
-              name={name}
-              autoPlay
-              onError={() => setState({ status: "failed" })}
-              className="max-h-[360px] w-full object-contain"
-            />
-          </BuiCard>
-        ) : null}
-        <FileRow
-          name={name}
-          mimeType={mimeType}
-          size={size}
-          onOpen={playing ? undefined : () => void play()}
-          openLabel={t`Play ${name}`}
-          icon={
-            state.status === "loading" ? (
-              <Spinner aria-label={t`Loading preview…`} />
-            ) : (
-              <Play size={21} strokeWidth={1.8} />
-            )
-          }
-          onDownload={onDownload}
-        />
-      </div>
-      {state.status === "error" ? <DownloadError message={t`Could not load this file.`} /> : null}
-      {state.status === "failed" ? (
-        <DownloadError message={t`Your browser can't play this video. Download it instead.`} />
-      ) : null}
-      {downloadError ? <DownloadError message={downloadError} /> : null}
-    </div>
-  );
-}
-
-function AudioArtifactPreview({
-  target,
-  artifactId,
-  name,
-  mimeType,
-  onDownload,
-}: ArtifactFileCardProps & { onDownload: () => Promise<void> }) {
-  const { t } = useLingui();
-  const [state, setState] = useState<
-    { status: "idle" | "loading" } | { status: "ready"; src: string } | { status: "error" }
+    { status: "idle" | "loading" | "error" } | { status: "ready"; src: string }
   >({ status: "idle" });
   const lifetime = useRef<{ cancelled: boolean; started: boolean; url?: string }>(null);
-  const audio = useRef<HTMLAudioElement>(null);
+
   useEffect(() => {
-    const current = { cancelled: false, started: false, url: undefined as string | undefined };
+    const current: NonNullable<typeof lifetime.current> = { cancelled: false, started: false };
     lifetime.current = current;
     return () => {
       current.cancelled = true;
       if (current.url) URL.revokeObjectURL(current.url);
     };
   }, []);
-  useEffect(() => {
-    if (state.status !== "ready") return;
-    const player = audio.current;
-    void player?.play().catch(() => {});
-    return () => player?.pause();
-  }, [state]);
 
-  async function startPlayback() {
+  function playbackFailed() {
+    const current = lifetime.current;
+    if (!current || current.cancelled) return;
+    if (current.url) URL.revokeObjectURL(current.url);
+    current.url = undefined;
+    current.started = false;
+    setState({ status: "error" });
+  }
+
+  async function loadMedia() {
     const current = lifetime.current;
     if (!current || current.cancelled || current.started) return;
     current.started = true;
@@ -729,16 +658,31 @@ function AudioArtifactPreview({
     try {
       const bytes = await fetchArtifactBytes(target, artifactId);
       if (current.cancelled) return;
-      if (artifactPreviewKind(mimeType) !== "audio") throw new Error("Unsupported audio type");
       current.url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mimeType }));
       setState({ status: "ready", src: current.url });
     } catch {
-      if (!current.cancelled) {
-        current.started = false;
-        setState({ status: "error" });
-      }
+      if (!current.cancelled) playbackFailed();
     }
   }
+
+  return { state, loadMedia, playbackFailed };
+}
+
+type PlayableArtifactProps = ArtifactFileCardProps & {
+  onDownload: (src?: string) => Promise<void>;
+};
+
+function AudioArtifactPreview({ onDownload, ...props }: PlayableArtifactProps) {
+  const { t } = useLingui();
+  const { name } = props;
+  const { state, loadMedia } = useArtifactPlayback(props);
+  const audio = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    if (state.status !== "ready") return;
+    const player = audio.current;
+    void bestEffort("Start attachment audio", player?.play());
+    return () => player?.pause();
+  }, [state]);
 
   return (
     <>
@@ -750,7 +694,7 @@ function AudioArtifactPreview({
             aria-label={t`Play ${name}`}
             aria-busy={state.status === "loading"}
             disabled={state.status === "loading"}
-            onClick={() => void startPlayback()}
+            onClick={() => void loadMedia()}
           >
             <Play />
           </Button>
@@ -782,6 +726,106 @@ function AudioArtifactPreview({
           aria-label={name}
           className="mt-3 w-full"
         />
+      ) : null}
+    </>
+  );
+}
+
+function VideoArtifactPreview({ onDownload, ...props }: PlayableArtifactProps) {
+  const { t } = useLingui();
+  const { name } = props;
+  const { state, loadMedia, playbackFailed } = useArtifactPlayback(props);
+  const paused = useContext(AttachmentPlaybackPausedContext);
+  const frame = useRef<HTMLDivElement>(null);
+  const near = useNearViewport(frame);
+  const video = useRef<HTMLVideoElement>(null);
+  const startedSrc = useRef<string>(null);
+  const [playRequested, setPlayRequested] = useState(false);
+  const controls = playRequested && state.status === "ready";
+  const preload = useEffectEvent(() => void loadMedia());
+
+  useEffect(() => {
+    if (near) preload();
+  }, [near]);
+
+  function playLoadedVideo(player: HTMLVideoElement, src: string) {
+    startedSrc.current = src;
+    void bestEffort("Start attachment video", player.play());
+  }
+
+  function play() {
+    setPlayRequested(true);
+    if (state.status === "ready" && video.current && !paused) {
+      playLoadedVideo(video.current, state.src);
+    } else {
+      void loadMedia();
+    }
+  }
+
+  useEffect(() => {
+    const player = video.current;
+    if (!player || !controls || state.status !== "ready") return;
+    if (paused) {
+      player.pause();
+      return;
+    }
+    if (startedSrc.current === state.src) return;
+    playLoadedVideo(player, state.src);
+  }, [controls, paused, state]);
+
+  return (
+    <>
+      <div
+        ref={frame}
+        className="relative grid aspect-video place-items-center overflow-hidden rounded-2xl bg-muted"
+      >
+        {state.status === "ready" ? (
+          // biome-ignore lint/a11y/useMediaCaption: Attachment playback has no caption track supplied by the author.
+          <video
+            ref={video}
+            src={state.src}
+            controls={controls}
+            playsInline
+            preload="auto"
+            aria-label={name}
+            aria-hidden={controls ? undefined : true}
+            onError={playbackFailed}
+            className="absolute inset-0 h-full w-full object-contain aria-hidden:pointer-events-none"
+          />
+        ) : null}
+        {controls ? null : playRequested && state.status === "loading" ? (
+          <Spinner aria-label={t`Loading preview…`} />
+        ) : (
+          <IconTooltip label={t`Play ${name}`}>
+            <Button
+              variant="secondary"
+              size="icon-lg"
+              aria-label={t`Play ${name}`}
+              className={
+                state.status === "ready" ? "relative bg-background hover:bg-card" : undefined
+              }
+              onClick={play}
+            >
+              <Play />
+            </Button>
+          </IconTooltip>
+        )}
+        <div className="absolute end-2 top-2">
+          <IconTooltip label={t`Download ${name}`}>
+            <Button
+              variant="secondary"
+              size="icon"
+              className={state.status === "ready" ? "bg-background hover:bg-card" : undefined}
+              aria-label={t`Download ${name}`}
+              onClick={() => void onDownload(state.status === "ready" ? state.src : undefined)}
+            >
+              <Download />
+            </Button>
+          </IconTooltip>
+        </div>
+      </div>
+      {playRequested && state.status === "error" ? (
+        <DownloadError message={t`Could not play that clip.`} />
       ) : null}
     </>
   );

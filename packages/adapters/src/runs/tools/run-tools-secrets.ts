@@ -7,6 +7,7 @@ import {
   runSecretKind,
   spaceIsShared,
 } from "@rakazo/db";
+import { bestEffort } from "@rakazo/logging";
 import {
   completeExternalEffect,
   replaceCompletedExternalEffectResult,
@@ -14,6 +15,7 @@ import {
   settleUncertainEffect,
   uncertainEffectResult,
 } from "../../approvals/approval-effect.js";
+import { refreshProviderLogins } from "../../credential-providers/provider-logins-sync.js";
 import { reportBotMessageWait } from "../../messaging/bot-messages.js";
 import {
   allowPrivateHttpSecretOrigins,
@@ -59,6 +61,15 @@ import type { ToolHandlers } from "./run-tool-gate.js";
 export const secretTools: ToolHandlers = {
   async list_secrets(ctx) {
     const { deps, run } = ctx;
+    // A provider's new items show as logins without anyone saving them first.
+    await bestEffort(
+      "refresh provider logins",
+      refreshProviderLogins(
+        { prisma: deps.prisma, secretStore: deps.secretStore, events: deps.events },
+        { userId: run.userId, spaceId: run.spaceId },
+        { botId: ctx.bot.id },
+      ),
+    );
     return listBotSecrets(deps.prisma, deps.secretStore, run);
   },
   async forget_secret(ctx, call) {
@@ -108,6 +119,7 @@ export const secretTools: ToolHandlers = {
         request: args,
         signal: context.signal,
         remote: deps.secretHttp,
+        allowPrivateEndpoint: deps.mcpAllowPrivateEndpoint === true,
         registerRedactions: (values) => addRunSecrets(ctx, values),
         recordUse: (item, site) => recordVaultUse(ctx, call.name, item, site),
       });
